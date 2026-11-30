@@ -66,6 +66,23 @@ def _wf_step(step: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Rule 1 SHA → tag verification
+# ---------------------------------------------------------------------------
+# ``_resolve_sha_tags`` shells out to ``git ls-remote`` (a network call), so
+# the suite installs a hermetic fake.  The default tag set makes every
+# existing test's version comment match; individual tests below override it
+# to exercise the divergence paths (stale label, SHA without any tag,
+# unresolvable remote).
+
+
+@pytest.fixture(autouse=True)
+def _fake_sha_tag_resolution(monkeypatch):
+    monkeypatch.setattr(
+        _module, "_resolve_sha_tags", lambda repo_slug: {SHA: {"v4", "v7.0.2"}}
+    )
+
+
+# ---------------------------------------------------------------------------
 # Rule 1
 # ---------------------------------------------------------------------------
 
@@ -107,6 +124,78 @@ def test_own_repo_prefix_follows_github_repository(tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_REPOSITORY", "other/repo")
     step = f"- uses: {OWN}/.github/actions/python-setup@{SHA}\n"
     assert _run(tmp_path, workflow=_wf_step(step)) == 1
+
+
+def test_stale_version_comment_fails(tmp_path, monkeypatch, capsys):
+    stale_sha = "1" * 40
+    monkeypatch.setattr(
+        _module, "_resolve_sha_tags", lambda repo_slug: {stale_sha: {"v4"}}
+    )
+    step = f"- uses: actions/checkout@{stale_sha}  # v5\n"
+    assert _run(tmp_path, workflow=_wf_step(step)) == 1
+    err = capsys.readouterr().err
+    assert "wf.yml:6:" in err
+    assert "labelled '# v5'" in err
+    assert "resolves to v4" in err
+
+
+def test_version_comment_matching_sha_tag_passes(tmp_path, monkeypatch):
+    sha = "2" * 40
+    monkeypatch.setattr(
+        _module, "_resolve_sha_tags", lambda repo_slug: {sha: {"v4", "v4.1.0"}}
+    )
+    step = f"- uses: foo/bar@{sha}  # v4.1.0\n"
+    assert _run(tmp_path, workflow=_wf_step(step)) == 0
+
+
+def test_short_version_comment_matching_sha_tag_passes(tmp_path, monkeypatch):
+    # A SHA tagged both v4 and v4.1.0 accepts either label.
+    sha = "5" * 40
+    monkeypatch.setattr(
+        _module, "_resolve_sha_tags", lambda repo_slug: {sha: {"v4", "v4.1.0"}}
+    )
+    step = f"- uses: foo/bar@{sha}  # v4\n"
+    assert _run(tmp_path, workflow=_wf_step(step)) == 0
+
+
+def test_comment_on_sha_without_any_tag_fails(tmp_path, monkeypatch, capsys):
+    sha = "3" * 40
+    monkeypatch.setattr(_module, "_resolve_sha_tags", lambda repo_slug: {})
+    step = f"- uses: actions/checkout@{sha}  # v4\n"
+    assert _run(tmp_path, workflow=_wf_step(step)) == 1
+    err = capsys.readouterr().err
+    assert "wf.yml:6:" in err
+    assert "matches no tag" in err
+
+
+def test_unresolvable_repo_skips_verification(tmp_path, monkeypatch, capsys):
+    sha = "4" * 40
+    monkeypatch.setattr(_module, "_resolve_sha_tags", lambda repo_slug: None)
+    step = f"- uses: private/action@{sha}  # v9\n"
+    # Presence rules still hold; the version-comment match is skipped, not guessed.
+    assert _run(tmp_path, workflow=_wf_step(step)) == 0
+    assert "cannot verify" in capsys.readouterr().out
+
+
+def test_parse_ls_remote_tags():
+    annotated_commit = "a" * 40
+    tag_object = "b" * 40
+    lightweight_commit = "c" * 40
+    output = "\n".join(
+        [
+            f"{annotated_commit}\trefs/tags/v4.1.0^{{}}",  # peeled annotated tag
+            f"{tag_object}\trefs/tags/v4.1.0",  # tag object of the same tag
+            f"{lightweight_commit}\trefs/tags/v5",
+            f"{'d' * 40}\trefs/heads/main",  # non-tag ref
+            "reference\trefs/pull/1/head",  # malformed sha
+            "garbage without a tab",
+        ]
+    )
+    assert _module._parse_ls_remote_tags(output) == {
+        annotated_commit: {"v4.1.0"},
+        tag_object: {"v4.1.0"},
+        lightweight_commit: {"v5"},
+    }
 
 
 def test_local_ref_ignored(tmp_path):

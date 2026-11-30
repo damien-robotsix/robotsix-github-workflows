@@ -8,7 +8,10 @@ toggle name, selected with ``--rules <comma list>`` (``all`` selects every
 rule; the default is ``sha-pin,persist-credentials,static-defaults``):
 
 - ``sha-pin`` (**Rule 1**) — every remote ``uses:`` ref is pinned to a 40-char commit
-  SHA with a trailing ``# vX[.Y[.Z]]`` version comment.  Local ``./``
+  SHA with a trailing ``# vX[.Y[.Z]]`` version comment, and the comment's
+  version must be the pinned SHA's real upstream tag (resolved via
+  ``git ls-remote --tags``: a comment matching none of the SHA's tags — or a
+  SHA that matches no tag at all — is a hard error).  Local ``./``
   refs are exempt; own-repo composite-action refs
   (``<owner>/<repo>/.github/actions/<name>@<sha>``) must be SHA-pinned
   but carry no version comment (composite actions are not version-tagged).
@@ -131,6 +134,61 @@ def _collect_files(workflow_dir: str, actions_dir: str) -> tuple[list[str], list
     return workflows, actions
 
 
+_LS_REMOTE_TIMEOUT_S = 30
+# Per-owner/repo cache of ``git ls-remote --tags`` output parsed by
+# ``_parse_ls_remote_tags``.  ``None`` marks a repo that could not be
+# resolved (offline runner, unknown repo, missing git) — do not retry it.
+_ls_remote_cache: dict[str, dict[str, set[str]] | None] = {}
+
+
+def _parse_ls_remote_tags(output: str) -> dict[str, set[str]]:
+    """Map ``<commit-sha> -> {tag names}`` from ``git ls-remote --tags`` output.
+
+    Handles lightweight refs (``<sha>\\trefs/tags/<name>``) and the peeled
+    ``^{}`` lines git prints for annotated tags (``<commit-sha>\\trefs/tags/
+    <name>^{}``); the tag name is recorded under the commit it points to, so
+    ``X\\trefs/tags/v5^{}`` maps ``X -> {"v5"}``.  Non-tag refs and malformed
+    lines are ignored.
+    """
+    tags: dict[str, set[str]] = {}
+    for line in output.splitlines():
+        sha, _, ref = line.partition("\t")
+        if len(sha) != 40 or not ref.startswith("refs/tags/"):
+            continue
+        name = ref[len("refs/tags/") :]
+        if name.endswith("^{}"):
+            name = name[:-3]
+        tags.setdefault(sha, set()).add(name)
+    return tags
+
+
+def _resolve_sha_tags(repo_slug: str) -> dict[str, set[str]] | None:
+    """Resolve ``<commit-sha> -> {tags}`` for *repo_slug* via ``git ls-remote``.
+
+    Returns ``None`` when the remote cannot be queried (no network, unknown
+    repo, git absent) — callers treat that as "cannot verify" and skip the
+    version-comment match rather than guess.  Results are cached per repo for
+    the lifetime of the process.
+    """
+    if repo_slug in _ls_remote_cache:
+        return _ls_remote_cache[repo_slug]
+    try:
+        result = subprocess.run(
+            ["git", "ls-remote", "--tags", f"https://github.com/{repo_slug}.git"],
+            capture_output=True,
+            text=True,
+            timeout=_LS_REMOTE_TIMEOUT_S,
+            check=False,
+        )
+        resolved = (
+            _parse_ls_remote_tags(result.stdout) if result.returncode == 0 else None
+        )
+    except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
+        resolved = None
+    _ls_remote_cache[repo_slug] = resolved
+    return resolved
+
+
 def _check_uses_lines(
     path: str, lines: list[str], own_repo_prefix: str, errors: list[str]
 ) -> None:
@@ -145,7 +203,8 @@ def _check_uses_lines(
         if ref.startswith("docker://"):
             print(f"::notice::{path}:{lineno}: skipping docker:// ref '{ref}'")
             continue
-        if not _SHA_RE.search(ref):
+        sha_match = _SHA_RE.search(ref)
+        if not sha_match:
             errors.append(
                 f"{path}:{lineno}: 'uses: {ref}' is not pinned to a 40-char "
                 f"commit SHA (AGENT.md Rule 1)"
@@ -154,10 +213,36 @@ def _check_uses_lines(
         if ref.startswith(own_repo_prefix):
             continue
         comment = line[match.end() :]
-        if not _VERSION_COMMENT_RE.search(comment):
+        comment_match = _VERSION_COMMENT_RE.search(comment)
+        if not comment_match:
             errors.append(
                 f"{path}:{lineno}: 'uses: {ref}' lacks a trailing '# vX.Y.Z' "
                 f"version comment (AGENT.md Rule 1)"
+            )
+            continue
+        # The comment's version must be the pinned SHA's real upstream tag —
+        # a presence-only gate lets a stale or fabricated provenance comment
+        # (e.g. `# v5` on a checkout SHA whose tag is v4) pass silently.
+        label = comment_match.group(0).replace("#", "").strip()
+        repo_slug = "/".join(ref.split("@", 1)[0].split("/")[:2])
+        sha = sha_match.group(0)[1:]
+        tags = _resolve_sha_tags(repo_slug)
+        if tags is None:
+            print(
+                f"::notice::{path}:{lineno}: cannot verify the '# {label}' "
+                f"comment on '{ref}' (cannot resolve tags for {repo_slug})"
+            )
+            continue
+        actual = tags.get(sha)
+        if actual is None:
+            errors.append(
+                f"{path}:{lineno}: 'uses: {ref}' is labelled '# {label}' but the "
+                f"pinned SHA matches no tag of {repo_slug} (AGENT.md Rule 1)"
+            )
+        elif label not in actual:
+            errors.append(
+                f"{path}:{lineno}: 'uses: {ref}' is labelled '# {label}' but the "
+                f"SHA resolves to {', '.join(sorted(actual))} (AGENT.md Rule 1)"
             )
 
 

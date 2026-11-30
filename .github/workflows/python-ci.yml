@@ -244,7 +244,7 @@ jobs:
 
       - name: Checkout workflow library (audit-ignore parser)
         if: ${{ inputs.run-audit }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: damien-robotsix/robotsix-github-workflows
           ref: ${{ github.job_workflow_sha }}
@@ -353,7 +353,7 @@ jobs:
         run: uv run --with 'bandit[toml]==1.9.4' bandit -c pyproject.toml -r src/ --severity-level "$BANDIT_SEVERITY"
 
       - name: Checkout workflow library (overlay pinning)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: damien-robotsix/robotsix-github-workflows
           ref: ${{ github.job_workflow_sha }}
@@ -461,7 +461,7 @@ jobs:
           install-extras: ${{ inputs.install-extras }}
 
       - name: Checkout workflow library (audit-ignore parser)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: damien-robotsix/robotsix-github-workflows
           ref: ${{ github.job_workflow_sha }}
@@ -525,7 +525,7 @@ jobs:
 
       - name: Checkout workflow library (audit-ignore parser)
         if: ${{ inputs.run-audit }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: damien-robotsix/robotsix-github-workflows
           ref: ${{ github.job_workflow_sha }}
@@ -634,7 +634,7 @@ jobs:
           fi
 
       - name: Checkout workflow library (overlay pinning)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: damien-robotsix/robotsix-github-workflows
           ref: ${{ github.job_workflow_sha }}
