@@ -49,10 +49,10 @@ on:
         description: >-
           Comma-separated rules enforced when run-workflow-rules is true:
           sha-pin, persist-credentials, static-defaults, harden-runner-first,
-          setup-uv, uv-sync-frozen, or "all".
+          setup-uv, uv-sync-frozen, job-timeouts, or "all".
         required: false
         type: string
-        default: "sha-pin,persist-credentials,static-defaults"
+        default: "sha-pin,persist-credentials,static-defaults,job-timeouts"
       trivyignore:
         description: >-
           Path (relative to the repository root) of a `.trivyignore` whose
