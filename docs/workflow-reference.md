@@ -529,7 +529,7 @@ reusable workflow itself, not in the caller.
 | `sarif-workflows` | string | `codeql.yml scan-container.yml scorecard.yml` | Workflow basenames requiring security-events:write. |
 | `dockerfiles` | string | `""` | Space-separated Dockerfile paths whose `FROM` lines must be digest-pinned (e.g. `Dockerfile sandbox/Dockerfile`). Empty skips the check. |
 | `run-workflow-rules` | boolean | `false` | Run `scripts/check_workflow_rules.py` on the caller's `.github/workflows` and `.github/actions`. |
-| `workflow-rules` | string | `sha-pin,persist-credentials,static-defaults` | Comma-separated rules enforced when `run-workflow-rules` is true, or `all`. |
+| `workflow-rules` | string | `sha-pin,persist-credentials,static-defaults,job-timeouts` | Comma-separated rules enforced when `run-workflow-rules` is true, or `all`. |
 | `trivyignore` | string | `""` | Path of a `.trivyignore` whose entries must carry `# expires: YYYY-MM-DD` (e.g. `.trivyignore`). Empty skips the check. |
 | `trivyignore-missing-expiry` | string | `warn` | Policy for entries without an `# expires:` annotation: `warn` or `fail`. |
 
@@ -546,9 +546,11 @@ selected conventions:
 | `harden-runner-first` | The first step of every job is `step-security/harden-runner`. |
 | `setup-uv` | Every job whose `run:` steps invoke `uv` includes an `astral-sh/setup-uv` step. |
 | `uv-sync-frozen` | Every `uv sync` invocation passes `--frozen`. |
+| `job-timeouts` | Every step-running job declares `timeout-minutes` (reusable-workflow caller jobs are exempt); a literal ceiling above the 15-minute fleet default must carry an inline `#` comment. |
 
 The job-level rules (`harden-runner-first`, `setup-uv`) expand local composite
-actions into the calling job and skip reusable-workflow jobs. The
+actions into the calling job; the job-level rules (`harden-runner-first`,
+`setup-uv`, `job-timeouts`) skip reusable-workflow jobs. The
 robotsix-github-auth `check_ci_conventions.py` set maps to
 `workflow-rules: "harden-runner-first,persist-credentials,setup-uv,uv-sync-frozen"`.
 
@@ -592,7 +594,7 @@ jobs:
       # sarif-workflows: "codeql.yml scan-container.yml scorecard.yml"  # default
       # dockerfiles: "Dockerfile sandbox/Dockerfile"  # opt-in FROM digest-pin gate; default "" skips
       # run-workflow-rules: true  # opt-in workflow-conventions checker
-      # workflow-rules: "sha-pin,persist-credentials,static-defaults"  # default; or "all"
+      # workflow-rules: "sha-pin,persist-credentials,static-defaults,job-timeouts"  # default; or "all"
       # trivyignore: .trivyignore  # opt-in "# expires: YYYY-MM-DD" gate; default "" skips
       # trivyignore-missing-expiry: warn  # or "fail" for entries without an expiry
 ```
