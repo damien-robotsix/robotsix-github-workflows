@@ -44,7 +44,7 @@ jobs:
     steps:
       # persist-credentials: false is the repo convention — this workflow
       # only reads source files and never pushes.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
@@ -180,7 +180,7 @@ jobs:
       # The checker lives in THIS workflows repo, not the caller's
       # checkout — a bare `scripts/...` path resolves against the CALLER
       # repo, so fetch this repo at the exact sha the caller pinned.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: damien-robotsix/robotsix-github-workflows
           ref: ${{ github.job_workflow_sha }}
@@ -214,7 +214,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
