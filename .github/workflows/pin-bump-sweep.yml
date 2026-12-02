@@ -57,7 +57,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 60
+    timeout-minutes: 60  # >15 fleet default: fleet-wide sweep (repo discovery + per-repo bump PRs)
     steps:
       - name: Mint GitHub App installation token
         # An installation-wide token is inherent to this workflow: the sweep

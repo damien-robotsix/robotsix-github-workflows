@@ -61,6 +61,7 @@ def _wf_step(step: str) -> str:
         "jobs:\n"
         "  build:\n"
         "    runs-on: ubuntu-latest\n"
+        "    timeout-minutes: 15\n"
         "    steps:\n" + textwrap.indent(textwrap.dedent(step), "      ")
     )
 
@@ -99,14 +100,14 @@ def test_floating_tag_fails(tmp_path, capsys):
     assert _run(tmp_path, workflow=_wf_step("- uses: foo/bar@v4  # v4\n")) == 1
     err = capsys.readouterr().err
     assert "::error::" in err
-    assert "wf.yml:6:" in err
+    assert "wf.yml:7:" in err
     assert "40-char" in err
 
 
 def test_sha_without_comment_fails(tmp_path, capsys):
     assert _run(tmp_path, workflow=_wf_step(f"- uses: foo/bar@{SHA}\n")) == 1
     err = capsys.readouterr().err
-    assert "wf.yml:6:" in err
+    assert "wf.yml:7:" in err
     assert "version comment" in err
 
 
@@ -206,6 +207,7 @@ def test_local_ref_ignored(tmp_path):
         "    uses: ./.github/workflows/baseline-check.yml  # zizmor: ignore[self-repository]\n"
         "  build:\n"
         "    runs-on: ubuntu-latest\n"
+        "    timeout-minutes: 15\n"
         "    steps:\n"
         "      - uses: ./.github/actions/python-setup\n"
     )
@@ -261,7 +263,7 @@ def test_checkout_missing_persist_fails(tmp_path, capsys):
     """
     assert _run(tmp_path, workflow=_wf_step(step)) == 1
     err = capsys.readouterr().err
-    assert "wf.yml:6:" in err
+    assert "wf.yml:7:" in err
     assert "persist-credentials" in err
 
 
@@ -329,7 +331,12 @@ def test_empty_dirs_pass(tmp_path):
 
 
 def test_parse_rules_default():
-    assert parse_rules("") == {"sha-pin", "persist-credentials", "static-defaults"}
+    assert parse_rules("") == {
+        "sha-pin",
+        "persist-credentials",
+        "static-defaults",
+        "job-timeouts",
+    }
     assert parse_rules(None) == set(_module.DEFAULT_RULES)
 
 
@@ -501,6 +508,103 @@ def test_uv_sync_without_frozen_fails(tmp_path, capsys, run):
 def test_uv_sync_frozen_checked_in_composite_actions(tmp_path):
     action = "runs:\n  using: composite\n  steps:\n    - run: uv sync\n      shell: bash\n"
     assert _run(tmp_path, action=action, rules=_FROZEN) == 1
+
+
+# ---------------------------------------------------------------------------
+# job-timeouts
+# ---------------------------------------------------------------------------
+
+_JT = {"job-timeouts"}
+
+
+def test_job_timeout_present_passes(tmp_path):
+    assert _run(tmp_path, workflow=_wf_step("- run: echo hi\n"), rules=_JT) == 0
+
+
+def test_job_without_timeout_fails(tmp_path, capsys):
+    workflow = (
+        "on: push\n"
+        "jobs:\n"
+        "  build:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        "      - run: echo hi\n"
+    )
+    assert _run(tmp_path, workflow=workflow, rules=_JT) == 1
+    err = capsys.readouterr().err
+    assert "wf.yml:3:" in err
+    assert "job 'build'" in err
+    assert "timeout-minutes" in err
+
+
+def test_job_timeout_expression_passes(tmp_path):
+    workflow = (
+        "on: push\n"
+        "jobs:\n"
+        "  build:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    timeout-minutes: ${{ inputs.timeout-minutes }}\n"
+        "    steps:\n"
+        "      - run: echo hi\n"
+    )
+    assert _run(tmp_path, workflow=workflow, rules=_JT) == 0
+
+
+def test_reusable_workflow_caller_without_timeout_passes(tmp_path):
+    workflow = (
+        "on: push\n"
+        "jobs:\n"
+        "  call:\n"
+        f"    uses: {OWN}/.github/workflows/lint-workflows.yml@{SHA}  # v1.0.0\n"
+    )
+    assert _run(tmp_path, workflow=workflow, rules=_JT) == 0
+
+
+def test_job_timeout_above_default_requires_comment(tmp_path, capsys):
+    workflow = (
+        "on: push\n"
+        "jobs:\n"
+        "  build:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    timeout-minutes: 30\n"
+        "    steps:\n"
+        "      - run: echo hi\n"
+    )
+    assert _run(tmp_path, workflow=workflow, rules=_JT) == 1
+    err = capsys.readouterr().err
+    assert "wf.yml:5:" in err
+    assert "30" in err
+    assert "comment" in err
+
+
+def test_job_timeout_above_default_with_comment_passes(tmp_path):
+    workflow = (
+        "on: push\n"
+        "jobs:\n"
+        "  build:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    timeout-minutes: 30  # slow suite needs the headroom\n"
+        "    steps:\n"
+        "      - run: echo hi\n"
+    )
+    assert _run(tmp_path, workflow=workflow, rules=_JT) == 0
+
+
+def test_job_timeout_not_checked_in_composite_actions(tmp_path):
+    action = "runs:\n  using: composite\n  steps:\n    - run: echo hi\n      shell: bash\n"
+    assert _run(tmp_path, action=action, rules=_JT) == 0
+
+
+def test_missing_timeout_ignored_when_rule_not_selected(tmp_path):
+    workflow = (
+        "on: push\n"
+        "jobs:\n"
+        "  build:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        "      - run: echo hi\n"
+    )
+    assert _run(tmp_path, workflow=workflow, rules={"sha-pin"}) == 0
 
 
 # ---------------------------------------------------------------------------

@@ -5,7 +5,8 @@ Enforces the authoring rules declared in this repo's ``AGENT.md`` and is
 also exposed to caller repos through ``lint-workflows.yml``
 (``run-workflow-rules`` / ``workflow-rules`` inputs).  Each rule has a
 toggle name, selected with ``--rules <comma list>`` (``all`` selects every
-rule; the default is ``sha-pin,persist-credentials,static-defaults``):
+rule; the default is
+``sha-pin,persist-credentials,static-defaults,job-timeouts``):
 
 - ``sha-pin`` (**Rule 1**) — every remote ``uses:`` ref is pinned to a 40-char commit
   SHA with a trailing ``# vX[.Y[.Z]]`` version comment, and the comment's
@@ -26,11 +27,17 @@ rule; the default is ``sha-pin,persist-credentials,static-defaults``):
 - ``setup-uv`` — every workflow job whose ``run:`` steps invoke ``uv``
   includes an ``astral-sh/setup-uv`` step.
 - ``uv-sync-frozen`` — every ``uv sync`` invocation passes ``--frozen``.
+- ``job-timeouts`` — every step-running job declares ``timeout-minutes``
+  (reusable-workflow caller jobs are exempt — GitHub does not support a
+  caller-side ceiling); a literal ceiling above the 15-minute fleet default
+  must carry an inline ``#`` comment explaining the deviation.
 
-Job-level rules (``harden-runner-first``, ``setup-uv``) expand local
-composite actions (``uses: ./.github/actions/<name>``) into the calling
-job's steps and skip reusable-workflow jobs (job-level ``uses:``), which
-have no steps of their own.
+Job-level rules (``harden-runner-first``, ``setup-uv``, ``job-timeouts``)
+skip reusable-workflow jobs (job-level ``uses:``): the first two expand
+local composite actions (``uses: ./.github/actions/<name>``) into the
+calling job's steps and skip caller jobs because they have no steps of
+their own, and ``job-timeouts`` exempts them because GitHub does not
+support ``timeout-minutes`` on a caller job.
 
 Usage as a standalone script (called from CI workflow / pre-commit)::
 
@@ -84,6 +91,7 @@ RULE_STATIC_DEFAULTS = "static-defaults"
 RULE_HARDEN_RUNNER_FIRST = "harden-runner-first"
 RULE_SETUP_UV = "setup-uv"
 RULE_UV_SYNC_FROZEN = "uv-sync-frozen"
+RULE_JOB_TIMEOUTS = "job-timeouts"
 
 ALL_RULES: tuple[str, ...] = (
     RULE_SHA_PIN,
@@ -92,12 +100,17 @@ ALL_RULES: tuple[str, ...] = (
     RULE_HARDEN_RUNNER_FIRST,
     RULE_SETUP_UV,
     RULE_UV_SYNC_FROZEN,
+    RULE_JOB_TIMEOUTS,
 )
 # AGENT.md Rules 1, 3 and 5 — what this repo's own CI / pre-commit enforce.
+# job-timeouts additionally enforces the repo-baseline job timeout-minutes
+# rule, so a workflow job added without a ceiling is caught here rather
+# than silently reverting callers to GitHub's 6-hour default.
 DEFAULT_RULES: tuple[str, ...] = (
     RULE_SHA_PIN,
     RULE_PERSIST_CREDENTIALS,
     RULE_STATIC_DEFAULTS,
+    RULE_JOB_TIMEOUTS,
 )
 
 
@@ -540,6 +553,87 @@ def _check_uv_sync_frozen(
                 )
 
 
+# Fleet default ceiling (repo-baseline): a literal timeout-minutes above this
+# must be justified by an inline comment on the same line.
+_FLEET_DEFAULT_TIMEOUT_MINUTES = 15
+_NEXT_JOB_HEADER_RE = re.compile(r"^[A-Za-z0-9_.-]+:\s*(#.*)?$")
+
+
+def _job_timeout_declaration(
+    lines: list[str], job_id: str
+) -> tuple[int | None, str]:
+    """Return ``(lineno, value)`` of job *job_id*'s ``timeout-minutes``.
+
+    Scans job-level lines (2-4 space indent) from the job header until the
+    next job header or top-level key, so neither a step's ``timeout-minutes:``
+    nor a ``workflow_call`` input named ``timeout-minutes`` is mistaken for
+    the job ceiling.  Returns ``(None, "")`` when the job does not declare
+    one (or its header is not found).
+    """
+    start = next(
+        (i for i, ln in enumerate(lines) if re.match(r"^jobs:\s*(#.*)?$", ln)), 0
+    )
+    header_re = re.compile(rf"^\s+['\"]?{re.escape(job_id)}['\"]?:\s*(#.*)?$")
+    header = next(
+        (i for i in range(start, len(lines)) if header_re.match(lines[i])), None
+    )
+    if header is None:
+        return None, ""
+    for idx in range(header + 1, len(lines)):
+        raw = lines[idx]
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(raw) - len(raw.lstrip())
+        if indent == 0:
+            break
+        if indent == 2 and _NEXT_JOB_HEADER_RE.match(stripped):
+            break
+        if indent > 4:
+            continue
+        match = re.match(r"^timeout-minutes:\s*(\S.*?)\s*$", stripped)
+        if match:
+            return idx + 1, match.group(1).strip()
+    return None, ""
+
+
+def _check_job_timeouts(
+    path: str, doc: dict, lines: list[str], errors: list[str]
+) -> None:
+    """job-timeouts: step-running jobs declare timeout-minutes.
+
+    Reusable-workflow caller jobs (job-level ``uses:``) are exempt: GitHub
+    does not support ``timeout-minutes`` on a caller job, and the ceiling
+    belongs inside the called workflow.  A literal ceiling above the
+    15-minute fleet default must carry an inline ``#`` comment explaining
+    why, so the deviation is auditable (repo-baseline job-timeout rule).
+    """
+    jobs = doc.get("jobs")
+    if not isinstance(jobs, dict):
+        return
+    for job_id, job in jobs.items():
+        if not isinstance(job, dict) or "uses" in job:
+            continue
+        lineno, raw_value = _job_timeout_declaration(lines, str(job_id))
+        if lineno is None:
+            errors.append(
+                f"{path}:{_find_job_line(lines, str(job_id))}: job '{job_id}' "
+                f"has no 'timeout-minutes' (rule {RULE_JOB_TIMEOUTS})"
+            )
+            continue
+        value_match = re.match(r"^(\d+)", raw_value)
+        if not value_match:
+            continue  # dynamic value (e.g. ${{ inputs.timeout-minutes }})
+        minutes = int(value_match.group(1))
+        if minutes > _FLEET_DEFAULT_TIMEOUT_MINUTES and "#" not in lines[lineno - 1]:
+            errors.append(
+                f"{path}:{lineno}: job '{job_id}' timeout-minutes {minutes} "
+                f"exceeds the {_FLEET_DEFAULT_TIMEOUT_MINUTES}-minute fleet "
+                f"default without an inline explanation comment "
+                f"(rule {RULE_JOB_TIMEOUTS})"
+            )
+
+
 def check(
     *,
     workflow_dir: str = ".github/workflows",
@@ -548,7 +642,8 @@ def check(
 ) -> int:
     """Validate the selected *rules* across workflows and composite actions.
 
-    *rules* defaults to :data:`DEFAULT_RULES` (AGENT.md Rules 1, 3 and 5).
+    *rules* defaults to :data:`DEFAULT_RULES` (AGENT.md Rules 1, 3 and 5,
+    plus the repo-baseline job-timeout rule).
     Returns 0 when no violations are found, 1 otherwise.
     """
     selected = set(DEFAULT_RULES) if rules is None else set(rules)
@@ -593,6 +688,8 @@ def check(
             _check_setup_uv(path, doc, lines, actions_dir, own_repo_prefix, errors)
         if RULE_UV_SYNC_FROZEN in selected:
             _check_uv_sync_frozen(path, doc, lines, errors)
+        if is_workflow and RULE_JOB_TIMEOUTS in selected:
+            _check_job_timeouts(path, doc, lines, errors)
 
     if errors:
         for msg in errors:
