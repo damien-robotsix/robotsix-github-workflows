@@ -55,7 +55,7 @@ jobs:
     # pull_request_target or the secret arrives empty. This job never
     # checks out PR head code, so the elevated context is safe.
     if: (github.event_name == 'pull_request' || github.event_name == 'pull_request_target') && (github.event.pull_request.user.login == 'dependabot[bot]' || github.event.pull_request.user.login == 'renovate[bot]' || github.event.pull_request.user.login == 'robotsix-mill[bot]')
-timeout-minutes: ${{ inputs.timeout-minutes }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: write        # auto-merge via gh pr merge
       pull-requests: write   # label PR + gh pr merge
