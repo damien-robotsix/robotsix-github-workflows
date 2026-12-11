@@ -573,6 +573,21 @@ back up for review instead of living forever. Entries with no `# expires:`
 annotation are reported as warnings, or fail the job when
 `trivyignore-missing-expiry: fail`. A path that does not exist fails the job.
 
+When `sarif-workflows` is set, the `check-permissions` job runs
+`scripts/lint_sarif_permissions.py` on the caller's workflow files and fails
+on any job that uses a SARIF-uploading reusable workflow without declaring
+`security-events: write` at job or workflow level. Without that permission
+GitHub silently rejects the workflow with a 0-second startup_failure, so the
+check catches the mismatch before it ships.
+
+The same `check-permissions` job runs `scripts/lint_trigger_coverage.py`
+unconditionally on the caller's workflow files. It flags a job as dead code
+when its `if:` condition gates on `github.event_name` in a way that can never
+be true for any declared `on:` trigger — e.g. `github.event_name == 'pull_request'`
+in a workflow whose `on:` declares only `workflow_call`, or a `!=` guard that
+excludes the only declared trigger. A `workflow_call` trigger is exempt from
+the equality check, because the caller chooses the runtime event.
+
 ### Caller template
 
 Lints the repo's own workflow files (actionlint + zizmor) and validates that
