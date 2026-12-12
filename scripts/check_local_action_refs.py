@@ -105,25 +105,6 @@ def _iter_action_refs(doc: object, own_repo_prefix: str):
                 yield name, (sha or None)
 
 
-def _collect_local_refs_from_doc(
-    doc: object, own_repo_prefix: str | None = None
-) -> list[str]:
-    """Collect every local (or own-repo absolute) action reference from a parsed doc.
-
-    Returns action *names* (e.g. ``"python-setup"``) for both:
-    - ``uses: ./.github/actions/<name>``
-    - ``uses: <owner>/<repo>/.github/actions/<name>@<sha>``
-
-    The own-repo absolute prefix is derived from the runtime context via
-    :func:`_own_repo_action_prefix` unless supplied explicitly by the
-    caller (computed once per :func:`check` run).
-    """
-    if own_repo_prefix is None:
-        own_repo_prefix = _own_repo_action_prefix()
-
-    return [name for name, _sha in _iter_action_refs(doc, own_repo_prefix)]
-
-
 def _verify_action_at_sha(
     name: str, sha: str, *, actions_dir_rel: str = ".github/actions", repo_root: str = "."
 ) -> str | None:
