@@ -20,7 +20,7 @@ _spec.loader.exec_module(_module)
 
 check = _module.check
 _action_file_exists = _module._action_file_exists
-_collect_local_refs_from_doc = _module._collect_local_refs_from_doc
+_iter_action_refs = _module._iter_action_refs
 _own_repo_action_prefix = _module._own_repo_action_prefix
 _verify_action_at_sha = _module._verify_action_at_sha
 _DEFAULT_OWN_REPO = _module._DEFAULT_OWN_REPO
@@ -99,11 +99,17 @@ class TestActionFileExists:
 
 
 # ---------------------------------------------------------------------------
-# _collect_local_refs_from_doc
+# _iter_action_refs
 # ---------------------------------------------------------------------------
 
+_DEFAULT_PREFIX = f"{_DEFAULT_OWN_REPO}/.github/actions/"
 
-class TestCollectLocalRefsFromDoc:
+
+def _ref_names(doc: object, prefix: str = _DEFAULT_PREFIX) -> list[str]:
+    return [name for name, _sha in _iter_action_refs(doc, prefix)]
+
+
+class TestIterActionRefs:
     def test_collects_local_refs(self) -> None:
         doc = {
             "jobs": {
@@ -115,7 +121,7 @@ class TestCollectLocalRefsFromDoc:
                 }
             }
         }
-        assert _collect_local_refs_from_doc(doc) == ["foo"]
+        assert _ref_names(doc) == ["foo"]
 
     def test_collects_own_repo_absolute_refs(self) -> None:
         doc = {
@@ -130,7 +136,7 @@ class TestCollectLocalRefsFromDoc:
                 }
             }
         }
-        assert _collect_local_refs_from_doc(doc) == ["python-setup"]
+        assert _ref_names(doc) == ["python-setup"]
 
     def test_own_repo_prefix_follows_runtime_repository(
         self, monkeypatch
@@ -153,12 +159,12 @@ class TestCollectLocalRefsFromDoc:
             }
         }
         # Only the ref matching the runtime repository is treated as own-repo.
-        assert _collect_local_refs_from_doc(doc) == ["python-setup"]
+        assert _ref_names(doc, _own_repo_action_prefix()) == ["python-setup"]
 
     def test_non_dict_returns_empty(self) -> None:
-        assert _collect_local_refs_from_doc(None) == []
-        assert _collect_local_refs_from_doc([]) == []
-        assert _collect_local_refs_from_doc({"jobs": None}) == []
+        assert _ref_names(None) == []
+        assert _ref_names([]) == []
+        assert _ref_names({"jobs": None}) == []
 
     def test_malformed_steps_are_skipped(self) -> None:
         doc = {
@@ -167,7 +173,7 @@ class TestCollectLocalRefsFromDoc:
                 "b": {"steps": [None, {"uses": 42}, "not-a-dict"]},
             }
         }
-        assert _collect_local_refs_from_doc(doc) == []
+        assert _ref_names(doc) == []
 
 
 # ---------------------------------------------------------------------------
