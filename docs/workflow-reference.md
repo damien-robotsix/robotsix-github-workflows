@@ -304,6 +304,22 @@ Dependabot, Renovate, and robotsix-mill bot actors, labels them
 `Skip-Changelog`, and squash-merges via `gh pr merge --auto --squash
 --delete-branch` with a fallback for repos without branch protection.
 
+**Check polling:** before merging, the workflow waits for the PR's
+*required* checks only (`gh pr checks --watch --fail-fast --required`).  It
+never watches its own `Auto-merge` check-run, which would otherwise stay
+pending while watching itself and stall the job until the run timeout, and it
+never waits on non-required, secrets-dependent checks that Dependabot PRs
+cannot satisfy.  On repos with no required checks (unprotected branch rules)
+it falls back to waiting for every check except its own and aborts on any
+failing one, so a red PR is never merged.
+
+**`allow_auto_merge`:** the repo does not need "Allow auto-merge" enabled
+for this workflow to work.  When auto-merge is unavailable — the repo has no
+branch protection to queue behind, or GitHub refuses to enable
+`allow_auto_merge` (which cannot be enabled on private repos on this plan) —
+the workflow merges directly after checks have passed, so a red PR is still
+never merged.
+
 ## `dependency-review.yml`
 
 Runs [`actions/dependency-review-action`](https://github.com/actions/dependency-review-action)

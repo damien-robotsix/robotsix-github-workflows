@@ -114,8 +114,6 @@ jobs:
           # so nothing ever reported the red. Watching first makes `--auto`
           # a no-op shortcut rather than a bypass; a PR with no checks at
           # all (a repo without CI) still merges.
-          set +e
-          gh pr checks "$PR_URL" --watch --fail-fast
           # Wait for the PR's REQUIRED checks only. Watching ALL checks is the
           # fleet outage: `--watch` lists this job's own "Auto-merge" check-run,
           # which stays pending for as long as it watches itself, so the watch
@@ -159,13 +157,6 @@ jobs:
             if [ "$SECONDS" -ge "$deadline" ]; then
               echo "::error::timed out waiting for checks — not merging"
               exit 1
-            fi
-          fi
-            if gh pr checks "$PR_URL" 2>&1 | grep -qi "no checks reported"; then
-              echo "No checks on this PR — nothing to wait for"
-            else
-              echo "::error::checks failed or are still pending — not merging"
-              exit "$checks_rc"
             fi
           fi
 
