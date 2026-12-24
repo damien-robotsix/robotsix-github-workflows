@@ -116,9 +116,51 @@ jobs:
           # all (a repo without CI) still merges.
           set +e
           gh pr checks "$PR_URL" --watch --fail-fast
+          # Wait for the PR's REQUIRED checks only. Watching ALL checks is the
+          # fleet outage: `--watch` lists this job's own "Auto-merge" check-run,
+          # which stays pending for as long as it watches itself, so the watch
+          # never returns and the job is cancelled at timeout-minutes.
+          # `--required` excludes self (required checks are only the shared-gate
+          # jobs baseline/tests/security/scan from apply-branch-protection.sh) and
+          # excludes the non-required, secrets-dependent checks Dependabot PRs
+          # cannot pass.
+          set +e
+          gh pr checks "$PR_URL" --watch --fail-fast --required
           checks_rc=$?
           set -e
           if [ "$checks_rc" -ne 0 ]; then
+            echo "::error::a required check failed — not merging"
+            exit "$checks_rc"
+          fi
+
+          # Unprotected repos have no required checks: there `--required` watched
+          # nothing, and `gh pr merge --auto` below would merge immediately, red
+          # checks included (2026-10-20 robotsix-invest #377/#379/#380). Keep that
+          # guard by waiting for every check EXCEPT this job's own, aborting on any
+          # red one.
+          required_count=$(gh pr checks "$PR_URL" --required --json name --jq 'length' 2>/dev/null || printf '0')
+          if [ "$required_count" = "0" ] || [ -z "$required_count" ]; then
+            echo "No required checks — watching all checks except this job"
+            deadline=$(( SECONDS + 1500 ))   # under the 30-min job timeout
+            while [ "$SECONDS" -lt "$deadline" ]; do
+              if gh pr checks "$PR_URL" --json name,bucket --jq \
+                  '.[] | select(.name != "Auto-merge" and .bucket == "fail")' \
+                  | grep -q .; then
+                echo "::error::a check failed — not merging"
+                exit 1
+              fi
+              if ! gh pr checks "$PR_URL" --json name,bucket --jq \
+                  '.[] | select(.name != "Auto-merge" and (.bucket == "pending" or .bucket == "skipping"))' \
+                  | grep -q .; then
+                break
+              fi
+              sleep 10
+            done
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::timed out waiting for checks — not merging"
+              exit 1
+            fi
+          fi
             if gh pr checks "$PR_URL" 2>&1 | grep -qi "no checks reported"; then
               echo "No checks on this PR — nothing to wait for"
             else
